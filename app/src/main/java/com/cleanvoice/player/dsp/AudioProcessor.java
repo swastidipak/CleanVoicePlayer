@@ -54,6 +54,7 @@ public final class AudioProcessor {
     private volatile float clarityAmount;
     private volatile float volumeGain = 1f;
     private volatile boolean keepAll;
+    private volatile boolean vehicleOnly;
 
     /**
      * Delay (samples) of RNNoise's output relative to its input: 480 window + 480 look-ahead in the
@@ -110,6 +111,15 @@ public final class AudioProcessor {
      * steady background noise (fan, AC, hiss, hum) and lifts quiet sounds. Off = AI voice-only cleaning.
      */
     public void setKeepAllSounds(boolean on) { keepAll = on; }
+
+    /** Vehicle-only mode: removes car/bike/bus/engine/traffic noise and keeps every other sound. */
+    public void setVehicleOnly(boolean on) { vehicleOnly = on; }
+
+    /** Modes: 0 = AI voice only, 1 = keep all sounds (steady noise removal), 2 = vehicle noise only. */
+    public void setMode(int mode) {
+        keepAll = mode != 0;
+        vehicleOnly = mode == 2;
+    }
 
     /** Output frames by which the result lags the input. */
     public int latencyFrames() {
@@ -233,9 +243,11 @@ public final class AudioProcessor {
         final boolean keep = keepAll;
         // keep-all: the spectral stage is the only denoiser (steady noise only, no speech gate)
         float specAmt = keep ? amt : (neural ? clamp((amt - 0.5f) * 2f, 0f, 1f) * 0.5f : amt);
+        final boolean veh = vehicleOnly && keep;
         for (int c = 0; c < channels; c++) {
             spectral[c].setAmount(specAmt);
             spectral[c].setUseGate(!neural && !keep);
+            spectral[c].setVehicleProfile(veh);
         }
 
         // Dynamics follow the speaker's own level: compress loud words a little, and push anything

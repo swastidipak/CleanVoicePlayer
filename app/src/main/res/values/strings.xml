@@ -23,11 +23,20 @@
     <string name="save_failed">Save failed: %1$s</string>
     <string name="open_first">Open a recording first</string>
     <string name="open_failed">Could not open file: %1$s</string>
-    <string name="keep_all">Keep all sounds</string>
-    <string name="keep_all_off_hint">Off: AI keeps only voices and removes every other sound.</string>
-    <string name="keep_all_on_hint">On: keeps voices, claps, contact sounds and breathing. Removes only steady noise (fan, AC, hiss, hum).</string>
     <string name="noise_removal_keep">Steady noise removal</string>
     <string name="noise_hint_keep">Removes fan, AC, hiss and hum. All other sounds stay. 70–100% recommended.</string>
     <string name="clarity_keep">Lift quiet sounds</string>
     <string name="clarity_hint_keep">Brings soft sounds up closer to the loud ones. 40–70% recommended.</string>
+    <string name="mode_title">What to remove</string>
+    <string name="mode_vehicle">Vehicle noise only</string>
+    <string name="mode_keep_all">Steady noise only (fan, AC, hum)</string>
+    <string name="mode_voice">Everything except voices (AI)</string>
+    <string name="mode_vehicle_hint">Removes car, bike, bus, engine, train and traffic noise. Keeps voices, claps, contact sounds and breathing. Horns are not removed.</string>
+    <string name="mode_keep_all_hint">Removes steady noise like fans, AC, hiss and hum. All other sounds stay.</string>
+    <string name="mode_voice_hint">AI keeps only voices and removes every other sound, including claps and knocks.</string>
+    <string name="noise_removal_vehicle">Vehicle noise removal</string>
+    <string name="noise_hint_vehicle">Strength of vehicle noise removal. 80–100% recommended.</string>
+    <string name="notif_channel">Playback</string>
+    <string name="notif_playing">Playing (cleaned)</string>
+    <string name="notif_paused">Paused</string>
 </resources>

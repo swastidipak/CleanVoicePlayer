@@ -137,16 +137,41 @@
                 android:textSize="13sp" />
 
             <!-- Mode -->
-            <LinearLayout style="@style/RowHeader">
-                <Switch
-                    android:id="@+id/swKeepAll"
-                    style="@style/RowSwitch"
-                    android:text="@string/keep_all" />
-            </LinearLayout>
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="@string/mode_title"
+                android:textColor="@color/text"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <RadioGroup
+                android:id="@+id/rgMode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <RadioButton
+                    android:id="@+id/rbVehicle"
+                    style="@style/ModeRadio"
+                    android:text="@string/mode_vehicle" />
+
+                <RadioButton
+                    android:id="@+id/rbKeepAll"
+                    style="@style/ModeRadio"
+                    android:text="@string/mode_keep_all" />
+
+                <RadioButton
+                    android:id="@+id/rbVoice"
+                    style="@style/ModeRadio"
+                    android:text="@string/mode_voice" />
+            </RadioGroup>
+
             <TextView
                 android:id="@+id/txtModeHint"
                 style="@style/RowHint"
-                android:text="@string/keep_all_off_hint" />
+                android:text="@string/mode_vehicle_hint" />
 
             <!-- Noise removal -->
             <LinearLayout style="@style/RowHeader">

@@ -23,8 +23,19 @@ final class AudioEngine {
         void onError(String message);
     }
 
+    private static AudioEngine instance;
+
+    /** One engine per app process, so playback survives the screen turning off or the activity closing. */
+    static synchronized AudioEngine get(Context ctx) {
+        if (instance == null) instance = new AudioEngine(ctx);
+        return instance;
+    }
+
     private final Context appContext;
-    private final Listener listener;
+    private volatile Listener listener;
+    private volatile Runnable stateWatcher;   // the playback service
+    private volatile boolean finished = true; // nothing loaded or playback ended/stopped
+    private volatile String displayName = "";
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Object lock = new Object();
 
@@ -41,11 +52,41 @@ final class AudioEngine {
     // effect settings
     private volatile boolean enabled = true;
     private volatile float noise, clarity, volume = 1f;
-    private volatile boolean keepAll;
+    private volatile int mode = 2;
 
-    AudioEngine(Context ctx, Listener listener) {
+    private AudioEngine(Context ctx) {
         this.appContext = ctx.getApplicationContext();
-        this.listener = listener;
+    }
+
+    void setListener(Listener l) { listener = l; }
+    void setStateWatcher(Runnable r) { stateWatcher = r; }
+    boolean isFinished() { return finished; }
+    String getDisplayName() { return displayName; }
+    void setDisplayName(String n) { displayName = n; }
+    Uri getUri() { return uri; }
+    long getPositionUs() { return positionUs; }
+
+    private void notifyState(final boolean playingNow) {
+        main.post(() -> {
+            Listener l = listener;
+            if (l != null) l.onPlayStateChanged(playingNow);
+            Runnable w = stateWatcher;
+            if (w != null) w.run();
+        });
+    }
+
+    private void notifyProgress(final long pos) {
+        main.post(() -> {
+            Listener l = listener;
+            if (l != null) l.onProgress(pos, durationUs);
+        });
+    }
+
+    private void notifyError(final String msg) {
+        main.post(() -> {
+            Listener l = listener;
+            if (l != null) l.onError(msg);
+        });
     }
 
     /** Loads a file (stops anything playing). Returns duration in microseconds. */
@@ -65,6 +106,7 @@ final class AudioEngine {
 
     void play() {
         if (uri == null) return;
+        finished = false;
         synchronized (lock) {
             playing = true;
             lock.notifyAll();
@@ -80,7 +122,7 @@ final class AudioEngine {
             thread.setPriority(Thread.MAX_PRIORITY);
             thread.start();
         }
-        main.post(() -> listener.onPlayStateChanged(true));
+        notifyState(true);
     }
 
     void pause() {
@@ -89,7 +131,7 @@ final class AudioEngine {
         if (t != null) {
             try { t.pause(); } catch (IllegalStateException ignored) { }
         }
-        main.post(() -> listener.onPlayStateChanged(false));
+        notifyState(false);
     }
 
     void stop() {
@@ -103,10 +145,9 @@ final class AudioEngine {
         }
         thread = null;
         positionUs = 0;
-        main.post(() -> {
-            listener.onPlayStateChanged(false);
-            listener.onProgress(0, durationUs);
-        });
+        finished = true;
+        notifyState(false);
+        notifyProgress(0);
     }
 
     void seekTo(long us) {
@@ -128,14 +169,14 @@ final class AudioEngine {
     void setNoiseReduction(float amount) { noise = amount; applySettings(processor); }
     void setVoiceClarity(float amount) { clarity = amount; applySettings(processor); }
     void setVolume(float gain) { volume = gain; applySettings(processor); }
-    void setKeepAllSounds(boolean on) { keepAll = on; applySettings(processor); }
+    void setMode(int m) { mode = m; applySettings(processor); }
 
     private void applySettings(AudioProcessor p) {
         if (p == null) return;
         p.setNoiseReduction(enabled ? noise : 0f);
         p.setVoiceClarity(enabled ? clarity : 0f);
         p.setVolumeGain(enabled ? volume : 1f);
-        p.setKeepAllSounds(keepAll);
+        p.setMode(mode);
     }
 
     // ---------------- playback thread ----------------
@@ -187,10 +228,9 @@ final class AudioEngine {
                     }
                     positionUs = 0;
                     playing = false;
-                    main.post(() -> {
-                        listener.onPlayStateChanged(false);
-                        listener.onProgress(0, durationUs);
-                    });
+                    finished = true;
+                    notifyState(false);
+                    notifyProgress(0);
                     break;
                 }
 
@@ -223,11 +263,10 @@ final class AudioEngine {
             // stopping
         } catch (Exception e) {
             playing = false;
+            finished = true;
             final String msg = e.getMessage() != null ? e.getMessage() : e.toString();
-            main.post(() -> {
-                listener.onPlayStateChanged(false);
-                listener.onError(msg);
-            });
+            notifyState(false);
+            notifyError(msg);
         } finally {
             track = null;
             AudioProcessor p = processor;
@@ -279,7 +318,6 @@ final class AudioEngine {
     }
 
     private void postProgress() {
-        final long pos = positionUs;
-        main.post(() -> listener.onProgress(pos, durationUs));
+        notifyProgress(positionUs);
     }
 }

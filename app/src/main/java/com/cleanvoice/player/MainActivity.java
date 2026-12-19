@@ -5,13 +5,16 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.provider.OpenableColumns;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.ProgressBar;
+import android.widget.RadioGroup;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -34,7 +37,8 @@ public class MainActivity extends Activity implements AudioEngine.Listener {
 
     private TextView txtFile, txtPos, txtDur, txtNoise, txtClarity, txtVolume, txtSave;
     private SeekBar seekPosition, seekNoise, seekClarity, seekVolume;
-    private Switch swMaster, swNoise, swClarity, swVolume, swKeepAll;
+    private Switch swMaster, swNoise, swClarity, swVolume;
+    private RadioGroup rgMode;
     private TextView txtModeHint, txtNoiseHint, txtClarityHint;
     private Button btnPlay, btnStop, btnSave, btnOpen, btnMax;
     private ProgressBar progressSave;
@@ -44,7 +48,8 @@ public class MainActivity extends Activity implements AudioEngine.Listener {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
-        engine = new AudioEngine(this, this);
+        engine = AudioEngine.get(this);
+        engine.setListener(this);
 
         View root = findViewById(R.id.root);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -74,7 +79,7 @@ public class MainActivity extends Activity implements AudioEngine.Listener {
         swNoise = findViewById(R.id.swNoise);
         swClarity = findViewById(R.id.swClarity);
         swVolume = findViewById(R.id.swVolume);
-        swKeepAll = findViewById(R.id.swKeepAll);
+        rgMode = findViewById(R.id.rgMode);
         txtModeHint = findViewById(R.id.txtModeHint);
         txtNoiseHint = findViewById(R.id.txtNoiseHint);
         txtClarityHint = findViewById(R.id.txtClarityHint);
@@ -90,7 +95,8 @@ public class MainActivity extends Activity implements AudioEngine.Listener {
         swNoise.setChecked(prefs.getBoolean("noiseOn", true));
         swClarity.setChecked(prefs.getBoolean("clarityOn", true));
         swVolume.setChecked(prefs.getBoolean("volumeOn", true));
-        swKeepAll.setChecked(prefs.getBoolean("keepAll", false));
+        int savedMode = prefs.getInt("mode", 2); // default: vehicle noise only
+        rgMode.check(savedMode == 0 ? R.id.rbVoice : savedMode == 1 ? R.id.rbKeepAll : R.id.rbVehicle);
         seekNoise.setProgress(prefs.getInt("noise2", 90));
         seekClarity.setProgress(prefs.getInt("clarity2", 40));
         seekVolume.setProgress(prefs.getInt("volume2", 50));
@@ -106,10 +112,11 @@ public class MainActivity extends Activity implements AudioEngine.Listener {
         swNoise.setOnCheckedChangeListener(switchListener);
         swClarity.setOnCheckedChangeListener(switchListener);
         swVolume.setOnCheckedChangeListener(switchListener);
-        swKeepAll.setOnCheckedChangeListener((b, on) -> {
+        rgMode.setOnCheckedChangeListener((g, id) -> {
+            int m = currentMode();
             // sensible starting points for each mode
-            seekNoise.setProgress(on ? 80 : 90);
-            seekClarity.setProgress(on ? 50 : 40);
+            seekNoise.setProgress(m == 0 ? 90 : m == 1 ? 80 : 90);
+            seekClarity.setProgress(m == 0 ? 40 : 50);
             applyEffects();
         });
         applyEffects();
@@ -117,7 +124,7 @@ public class MainActivity extends Activity implements AudioEngine.Listener {
         btnOpen.setOnClickListener(v -> pickFile());
         btnPlay.setOnClickListener(v -> {
             if (!engine.hasFile()) { pickFile(); return; }
-            if (engine.isPlaying()) engine.pause(); else engine.play();
+            if (engine.isPlaying()) engine.pause(); else startPlayback();
         });
         btnStop.setOnClickListener(v -> engine.stop());
         btnMax.setOnClickListener(v -> {
@@ -126,7 +133,7 @@ public class MainActivity extends Activity implements AudioEngine.Listener {
             swClarity.setChecked(true);
             swVolume.setChecked(true);
             seekNoise.setProgress(100);
-            seekClarity.setProgress(swKeepAll.isChecked() ? 70 : 50);
+            seekClarity.setProgress(currentMode() != 0 ? 70 : 50);
             seekVolume.setProgress(100); // 2x
         });
         btnSave.setOnClickListener(v -> startSave());
@@ -141,8 +148,22 @@ public class MainActivity extends Activity implements AudioEngine.Listener {
             }
         });
 
-        setControlsEnabled(false);
-        handleIncomingIntent(getIntent());
+        if (engine.hasFile()) {
+            currentUri = engine.getUri();
+            currentName = engine.getDisplayName();
+            txtFile.setText(currentName);
+            txtDur.setText(fmt(engine.getDurationUs()));
+            onProgress(engine.getPositionUs(), engine.getDurationUs());
+            onPlayStateChanged(engine.isPlaying());
+            setControlsEnabled(true);
+        } else {
+            setControlsEnabled(false);
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 7);
+        }
+        if (savedInstanceState == null) handleIncomingIntent(getIntent());
     }
 
     @Override
@@ -212,8 +233,9 @@ public class MainActivity extends Activity implements AudioEngine.Listener {
                     txtDur.setText(fmt(dur));
                     txtPos.setText(fmt(0));
                     seekPosition.setProgress(0);
+                    engine.setDisplayName(name);
                     setControlsEnabled(true);
-                    engine.play();
+                    startPlayback();
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
@@ -227,16 +249,19 @@ public class MainActivity extends Activity implements AudioEngine.Listener {
 
     private void runExport(Uri output) {
         final float noise = effNoise(), clarity = effClarity(), volume = effVolume();
-        final boolean keepAll = swKeepAll.isChecked();
+        final int mode = currentMode();
         final Uri input = currentUri;
         exporting = true;
         btnSave.setEnabled(false);
         progressSave.setVisibility(View.VISIBLE);
         progressSave.setProgress(0);
         txtSave.setText(getString(R.string.saving, 0));
+        PowerManager.WakeLock exportLock = ((PowerManager) getSystemService(POWER_SERVICE))
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CleanVoice:export");
+        exportLock.acquire(60 * 60 * 1000L); // keep saving even if the screen turns off
         new Thread(() -> {
             try {
-                AudioExporter.export(getApplicationContext(), input, output, noise, clarity, volume, keepAll, pct -> {
+                AudioExporter.export(getApplicationContext(), input, output, noise, clarity, volume, mode, pct -> {
                     runOnUiThread(() -> {
                         progressSave.setProgress(pct);
                         txtSave.setText(getString(R.string.saving, pct));
@@ -250,6 +275,7 @@ public class MainActivity extends Activity implements AudioEngine.Listener {
             } catch (Exception e) {
                 runOnUiThread(() -> txtSave.setText(getString(R.string.save_failed, String.valueOf(e.getMessage()))));
             } finally {
+                if (exportLock.isHeld()) exportLock.release();
                 exporting = false;
                 runOnUiThread(() -> {
                     btnSave.setEnabled(currentUri != null);
@@ -278,11 +304,12 @@ public class MainActivity extends Activity implements AudioEngine.Listener {
         engine.setVoiceClarity(swClarity.isChecked() ? seekClarity.getProgress() / 100f : 0f);
         engine.setVolume(swVolume.isChecked() ? 1f + seekVolume.getProgress() / 100f : 1f);
         engine.setEnhancementsEnabled(swMaster.isChecked());
-        boolean keep = swKeepAll.isChecked();
-        engine.setKeepAllSounds(keep);
-        txtModeHint.setText(keep ? R.string.keep_all_on_hint : R.string.keep_all_off_hint);
-        swNoise.setText(keep ? R.string.noise_removal_keep : R.string.noise_removal);
-        txtNoiseHint.setText(keep ? R.string.noise_hint_keep : R.string.noise_hint);
+        int mode = currentMode();
+        boolean keep = mode != 0;
+        engine.setMode(mode);
+        txtModeHint.setText(mode == 0 ? R.string.mode_voice_hint : mode == 1 ? R.string.mode_keep_all_hint : R.string.mode_vehicle_hint);
+        swNoise.setText(mode == 0 ? R.string.noise_removal : mode == 1 ? R.string.noise_removal_keep : R.string.noise_removal_vehicle);
+        txtNoiseHint.setText(mode == 0 ? R.string.noise_hint : mode == 1 ? R.string.noise_hint_keep : R.string.noise_hint_vehicle);
         swClarity.setText(keep ? R.string.clarity_keep : R.string.voice_clarity);
         txtClarityHint.setText(keep ? R.string.clarity_hint_keep : R.string.clarity_hint);
 
@@ -291,11 +318,21 @@ public class MainActivity extends Activity implements AudioEngine.Listener {
                 .putBoolean("noiseOn", swNoise.isChecked())
                 .putBoolean("clarityOn", swClarity.isChecked())
                 .putBoolean("volumeOn", swVolume.isChecked())
-                .putBoolean("keepAll", swKeepAll.isChecked())
+                .putInt("mode", currentMode())
                 .putInt("noise2", seekNoise.getProgress())
                 .putInt("clarity2", seekClarity.getProgress())
                 .putInt("volume2", seekVolume.getProgress())
                 .apply();
+    }
+
+    private int currentMode() {
+        int id = rgMode.getCheckedRadioButtonId();
+        return id == R.id.rbVoice ? 0 : id == R.id.rbKeepAll ? 1 : 2;
+    }
+
+    private void startPlayback() {
+        engine.play();
+        PlaybackService.start(this);
     }
 
     // ---------------- engine callbacks ----------------
@@ -345,7 +382,7 @@ public class MainActivity extends Activity implements AudioEngine.Listener {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        engine.release(); // rotation doesn't recreate the activity (see manifest configChanges)
+        engine.setListener(null); // playback keeps running in PlaybackService
     }
 
     /** Small adapter so we only override what we need. */
